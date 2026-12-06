@@ -1,12 +1,12 @@
 name: Build Xray-core for XP
 
-run-name: Xray-core_${{ inputs.xray_ref }}_XP
+run-name: Xray-core_${{ inputs.xray_version }}_XP
 
 on:
   workflow_dispatch:
     inputs:
-      xray_ref:
-        description: "本仓库源码版本（例如 1.8.24，对应 xray-core_1.8.24 目录）"
+      xray_version:
+        description: "xray version (must exist as xray-core_<version> in this repository)"
         required: true
         default: "1.8.24"
         type: string
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Xray-core ${{ inputs.xray_ref }} XP x86
+    name: Build Xray-core ${{ inputs.xray_version }} XP x86
     runs-on: ubuntu-latest
 
     env:
@@ -42,11 +42,11 @@ jobs:
         id: source
         shell: bash
         env:
-          XRAY_REF: ${{ inputs.xray_ref }}
+          xray_version: ${{ inputs.xray_version }}
         run: |
           set -euo pipefail
 
-          VERSION="${XRAY_REF#v}"
+          VERSION="${xray_version#v}"
           SRC="xray-core_${VERSION}"
 
           if [ ! -f "$SRC/go.mod" ] || [ ! -d "$SRC/main" ]; then
