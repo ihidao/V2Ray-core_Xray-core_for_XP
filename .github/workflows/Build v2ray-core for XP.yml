@@ -1,4 +1,3 @@
-
 name: Build v2ray-core for XP
 run-name: v2ray-core_${{ inputs.v2ray_version }}_for_xp
 
@@ -21,8 +20,8 @@ on:
 # ==========================================================
 env:
   V2RAY_VERSION: '5.18.0'
+  V2RAY_SOURCE_REPO: 'v2fly/v2ray-core'
   GO_VERSION: '1.21.13'
-  SOURCE_PREFIX: 'v2ray-core_'
   GO_BACKPORTS_REPO: 'BieHDC/go-backports'
   GO_BACKPORTS_REF: 'release-branch.go1.21-nt51'
 
@@ -66,7 +65,17 @@ jobs:
           echo "V2Ray version: $VERSION"
 
       # ------------------------------------------------------
-      # 3. Checkout XP Go 源码
+      # 3. Checkout V2Fly 官方源码
+      # ------------------------------------------------------
+      - name: Checkout V2Fly official source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.V2RAY_SOURCE_REPO }}
+          ref: v${{ steps.version.outputs.version }}
+          path: v2ray-source
+
+      # ------------------------------------------------------
+      # 4. Checkout XP Go 源码
       # ------------------------------------------------------
       - name: Checkout go-backports
         uses: actions/checkout@v4
@@ -76,7 +85,7 @@ jobs:
           path: go-backports
 
       # ------------------------------------------------------
-      # 4. 安装 Bootstrap Go
+      # 5. 安装 Bootstrap Go
       # ------------------------------------------------------
       - name: Setup bootstrap Go
         uses: actions/setup-go@v5
@@ -85,7 +94,7 @@ jobs:
           cache: false
 
       # ------------------------------------------------------
-      # 5. 编译 XP 兼容 Go 工具链
+      # 6. 编译 XP 兼容 Go 工具链
       # ------------------------------------------------------
       - name: Build XP-compatible Go toolchain
         working-directory: go-backports/src
@@ -95,7 +104,7 @@ jobs:
           ./make.bash
 
       # ------------------------------------------------------
-      # 6. 切换到 XP Go
+      # 7. 切换到 XP Go
       # ------------------------------------------------------
       - name: Add XP Go to PATH
         shell: bash
@@ -104,32 +113,10 @@ jobs:
           "$GITHUB_WORKSPACE/go-backports/bin/go" version
 
       # ------------------------------------------------------
-      # 7. 确定 V2Ray 源码目录
-      # ------------------------------------------------------
-      - name: Determine v2ray source path
-        id: src
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          SRC="${SOURCE_PREFIX}${VERSION}"
-
-          if [ -d "$SRC" ]; then
-            echo "path=$SRC" >> "$GITHUB_OUTPUT"
-          elif [ -d "v2ray" ]; then
-            echo "path=v2ray" >> "$GITHUB_OUTPUT"
-          else
-            echo "找不到 V2Ray 源码目录：$SRC"
-            echo "当前仓库目录："
-            ls -la
-            exit 1
-          fi
-
-      # ------------------------------------------------------
       # 8. 下载 Go 模块
       # ------------------------------------------------------
       - name: Download modules
-        working-directory: ${{ steps.src.outputs.path }}
+        working-directory: v2ray-source
         run: |
           go mod download
 
@@ -137,14 +124,14 @@ jobs:
       # 9. 编译 Windows XP 32 位版本
       # ------------------------------------------------------
       - name: Build for Windows XP (386)
-        working-directory: ${{ steps.src.outputs.path }}
+        working-directory: v2ray-source
         env:
           CGO_ENABLED: 0
           GOOS: windows
           GOARCH: 386
         shell: bash
         run: |
-          echo "Building V2Ray ${{ steps.version.outputs.version }}"
+          echo "Building V2Ray ${{ steps.version.outputs.version }} from ${{ env.V2RAY_SOURCE_REPO }}"
 
           go build \
             -o v2ray.exe \
@@ -152,12 +139,17 @@ jobs:
             -ldflags "-s -w -buildid=" \
             ./main
 
-          go build \
-            -o v2ctl.exe \
-            -trimpath \
-            -ldflags "-s -w -buildid=" \
-            -tags confonly \
-            ./infra/control/main || true
+          # v2ctl is optional in V2Fly v5; keep it when the source provides it.
+          if [ -d "./infra/control/main" ]; then
+            go build \
+              -o v2ctl.exe \
+              -trimpath \
+              -ldflags "-s -w -buildid=" \
+              -tags confonly \
+              ./infra/control/main
+          else
+            echo "V2Fly source has no infra/control/main; skip v2ctl.exe"
+          fi
 
       # ------------------------------------------------------
       # 10. 整理编译结果
@@ -166,14 +158,13 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          SRC: ${{ steps.src.outputs.path }}
         run: |
           mkdir -p dist
 
-          cp "$SRC/v2ray.exe" dist/
+          cp v2ray-source/v2ray.exe dist/
 
-          if [ -f "$SRC/v2ctl.exe" ]; then
-            cp "$SRC/v2ctl.exe" dist/
+          if [ -f "v2ray-source/v2ctl.exe" ]; then
+            cp v2ray-source/v2ctl.exe dist/
           fi
 
           cd dist
