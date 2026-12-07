@@ -133,9 +133,8 @@ jobs:
           objdump -f "$SRC/v2ray-xp.exe"
           objdump -p "$SRC/v2ray-xp.exe" | grep -E 'MajorOperatingSystemVersion|MinorOperatingSystemVersion|MajorSubsystemVersion|MinorSubsystemVersion' || true
 
-      - name: Package output
+      - name: Prepare build output
         env:
-          VERSION: ${{ steps.source.outputs.version }}
           SRC: ${{ steps.source.outputs.path }}
           GO2XP_REF: ${{ steps.go2xp_revision.outputs.ref }}
         run: |
@@ -143,11 +142,8 @@ jobs:
           mkdir -p dist
           cp "$SRC/v2ray.exe" dist/v2ray-unpatched.exe
           cp "$SRC/v2ray-xp.exe" dist/v2ray.exe
-          printf '%s\n' "$GO2XP_REF" > dist/go2xp-commit.txt
+          printf '%s\\n' "$GO2XP_REF" > dist/go2xp-commit.txt
           (cd dist && sha256sum v2ray-unpatched.exe v2ray.exe > SHA256SUMS)
-          cd dist
-          zip -9 "../v2ray_${VERSION}_xp_x86_go2xp.zip" \
-            v2ray-unpatched.exe v2ray.exe go2xp-commit.txt SHA256SUMS
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -158,6 +154,5 @@ jobs:
             dist/v2ray.exe
             dist/go2xp-commit.txt
             dist/SHA256SUMS
-            v2ray_${{ steps.source.outputs.version }}_xp_x86_go2xp.zip
           if-no-files-found: error
           retention-days: 30
