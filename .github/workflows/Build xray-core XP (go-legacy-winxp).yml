@@ -125,6 +125,34 @@ jobs:
             --env GOTOOLCHAIN=local \
             go-legacy-winxp:xp go mod download
 
+      - name: Patch WireGuard IPC security descriptor for Windows XP
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \\
+            --volume "$GITHUB_WORKSPACE:/workspace" \\
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \\
+            --workdir "/workspace/$SRC" \\
+            go-legacy-winxp:xp \\
+            sh -euc '
+              FILE=/go/pkg/mod/golang.zx2c4.com/wireguard@v0.0.0-20231211153847-12269c276173/ipc/uapi_windows.go
+              test -f "$FILE"
+              OLD="UAPISecurityDescriptor, err = windows.SecurityDescriptorFromString(\"O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNRNX;;;HI)\")"
+              NEW="UAPISecurityDescriptor, err = windows.SecurityDescriptorFromString(\"O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)\")"
+              if [ "$(grep -Fxc "$OLD" "$FILE")" -ne 1 ]; then
+                echo "Expected exactly one original WireGuard IPC security descriptor; refusing to patch" >&2
+                exit 1
+              fi
+              chmod u+w "$FILE"
+              OLD="$OLD" NEW="$NEW" python3 -c "import os,pathlib; p=pathlib.Path(os.environ[\"FILE\"]) if \"FILE\" in os.environ else pathlib.Path(\"$FILE\"); s=p.read_text(); old=os.environ[\"OLD\"]; new=os.environ[\"NEW\"]; assert s.count(old)==1; p.write_text(s.replace(old,new,1))"
+              grep -Fxn "$NEW" "$FILE"
+              if grep -Fq "S:(ML;;NWNRNX;;;HI)" "$FILE"; then
+                echo "WireGuard mandatory integrity label was not removed" >&2
+                exit 1
+              fi
+            '
+ 
       - name: Patch gVisor Go 1.27 build tags
         env:
           SRC: ${{ steps.source.outputs.path }}
