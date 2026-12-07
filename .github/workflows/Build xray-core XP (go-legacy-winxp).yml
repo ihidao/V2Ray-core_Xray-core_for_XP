@@ -1,0 +1,286 @@
+name: Build xray-core XP (go-legacy-winxp)
+run-name: xray-core_${{ inputs.xray_version }}_XP_go-legacy-winxp
+
+on:
+  workflow_dispatch:
+    inputs:
+      xray_version:
+        description: 'Xray source version directory in this repository (for example 26.1.23)'
+        required: true
+        default: '26.1.23'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Xray for Windows XP x86
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Select repository Xray source
+        id: source
+        env:
+          REQUESTED_VERSION: ${{ inputs.xray_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${REQUESTED_VERSION}"
+          SRC="xray-core_${VERSION}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid Xray version: $VERSION"
+            exit 1
+          fi
+          if [[ ! -f "$SRC/go.mod" || ! -d "$SRC/main" ]]; then
+            echo "::error::Source directory not found: $SRC"
+            find . -maxdepth 1 -type d -name 'xray-core_*' -print
+            exit 1
+          fi
+
+          GO_DIRECTIVE="$(awk '$1 == "go" { print $2; exit }' "$SRC/go.mod")"
+          if [[ -z "$GO_DIRECTIVE" ]]; then
+            echo "::error::Cannot read Go version directive from $SRC/go.mod"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "path=$SRC" >> "$GITHUB_OUTPUT"
+          echo "go_version=$GO_DIRECTIVE" >> "$GITHUB_OUTPUT"
+          echo "Selected source: $SRC (go $GO_DIRECTIVE)"
+
+      - name: Checkout go-legacy-winxp toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: Quad4-Software/go-legacy-winxp
+          ref: f3ffd0a21f06d02c29f05215518519664883ab56
+          path: go-legacy-winxp
+
+      - name: Record toolchain revision
+        id: toolchain
+        working-directory: go-legacy-winxp
+        run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Add CA certificates to the runtime image
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("go-legacy-winxp/docker/build/Dockerfile")
+          dockerfile = path.read_text()
+          marker = "FROM debian:bookworm-slim\n"
+          copy = (
+              marker
+              + "COPY --from=bootstrap /etc/ssl/certs/ca-certificates.crt "
+                "/etc/ssl/certs/ca-certificates.crt\n"
+          )
+          if marker not in dockerfile:
+              raise SystemExit("Cannot find final Debian runtime stage")
+          if "ca-certificates.crt" not in dockerfile:
+              dockerfile = dockerfile.replace(marker, copy, 1)
+          path.write_text(dockerfile)
+          PY
+
+      - name: Build custom Go toolchain image
+        run: |
+          docker build \
+            --file go-legacy-winxp/docker/build/Dockerfile \
+            --tag go-legacy-winxp:xp \
+            go-legacy-winxp
+
+      - name: Verify custom Go version and TLS certificates
+        env:
+          REQUIRED_GO_VERSION: ${{ steps.source.outputs.go_version }}
+        run: |
+          set -euo pipefail
+          GO_VERSION_OUTPUT="$(docker run --rm go-legacy-winxp:xp go version)"
+          echo "$GO_VERSION_OUTPUT"
+          ACTUAL_GO_VERSION="$(printf '%s\n' "$GO_VERSION_OUTPUT" | sed -n 's/.*go version go\([0-9.]*\).*/\1/p')"
+          if [[ -z "$ACTUAL_GO_VERSION" ]]; then
+            echo "::error::Unable to determine go-legacy-winxp Go version"
+            exit 1
+          fi
+          echo "Xray requires Go $REQUIRED_GO_VERSION; toolchain provides Go $ACTUAL_GO_VERSION"
+          OLDEST="$(printf '%s\n' "$REQUIRED_GO_VERSION" "$ACTUAL_GO_VERSION" | sort -V | head -n 1)"
+          if [[ "$OLDEST" != "$REQUIRED_GO_VERSION" ]]; then
+            echo "::error::go-legacy-winxp Go $ACTUAL_GO_VERSION is older than required Go $REQUIRED_GO_VERSION"
+            exit 1
+          fi
+          docker run --rm go-legacy-winxp:xp go env GOROOT GOOS GOARCH
+          docker run --rm go-legacy-winxp:xp test -s /etc/ssl/certs/ca-certificates.crt
+
+      - name: Download Xray modules
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/.gomodcache"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            go-legacy-winxp:xp go mod download
+
+      - name: Disable WireGuard for Windows XP build
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["GITHUB_WORKSPACE"]) / os.environ["SRC"]
+
+          def remove_exact_line(path, line, expected):
+              source = path.read_text()
+              count = source.count(line)
+              if count != expected:
+                  raise SystemExit(
+                      f"{path}: expected {expected} matching line(s), found {count}; refusing to patch"
+                  )
+              path.write_text(source.replace(line, "", expected))
+
+          # Stop registering the WireGuard proxy and WireGuard transport header.
+          all_file = root / "main/distro/all/all.go"
+          remove_exact_line(
+              all_file,
+              '\t_ "github.com/xtls/xray-core/proxy/wireguard"\n',
+              1,
+          )
+          remove_exact_line(
+              all_file,
+              '\t_ "github.com/xtls/xray-core/transport/internet/headers/wireguard"\n',
+              1,
+          )
+
+          # Remove WireGuard protocol config loaders, which otherwise import proxy/wireguard.
+          config_file = root / "infra/conf/xray.go"
+          source = config_file.read_text()
+          lines = source.splitlines(keepends=True)
+          matches = [
+              line for line in lines
+              if '"wireguard":' in line and "WireGuardConfig" in line
+          ]
+          if len(matches) != 2:
+              raise SystemExit(
+                  f"{config_file}: expected 2 WireGuard config-loader entries, found {len(matches)}"
+              )
+          config_file.write_text("".join(
+              line for line in lines
+              if not ('"wireguard":' in line and "WireGuardConfig" in line)
+          ))
+
+          # This file is the only infra/conf implementation importing proxy/wireguard.
+          wireguard_config = root / "infra/conf/wireguard.go"
+          if not wireguard_config.is_file():
+              raise SystemExit(f"Missing expected file: {wireguard_config}")
+          wireguard_config.unlink()
+
+          # Verify the disabled features are no longer referenced by the build entry points.
+          all_text = all_file.read_text()
+          config_text = config_file.read_text()
+          if "proxy/wireguard" in all_text or "headers/wireguard" in all_text:
+              raise SystemExit("WireGuard registration remains in main/distro/all/all.go")
+          if '"wireguard":' in config_text or "WireGuardConfig" in config_text:
+              raise SystemExit("WireGuard config loader remains in infra/conf/xray.go")
+          print("Disabled WireGuard proxy, transport header, and JSON config support for this XP build")
+          PY
+
+
+      - name: Verify WireGuard is excluded from the Windows XP build graph
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
+            go-legacy-winxp:xp sh -euc '
+              WIREGUARD_DEPS="$(go list -deps ./main | grep "^golang.zx2c4.com/wireguard" || true)"
+              if [ -n "$WIREGUARD_DEPS" ]; then
+                echo "WireGuard is still present in the Windows/386 Xray build dependency graph:" >&2
+                printf "%s\\n" "$WIREGUARD_DEPS" >&2
+                exit 1
+              fi
+              echo "Verified: no golang.zx2c4.com/wireguard package will be compiled for Windows/386"
+            '
+      - name: Patch gVisor Go 1.27 build tags
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
+            --workdir "/workspace/$SRC" \
+            go-legacy-winxp:xp \
+            sh -euc '
+              FILE=/go/pkg/mod/gvisor.dev/gvisor@v0.0.0-20260109181451-4be7c433dae2/pkg/sync/runtime_constants_go125.go
+              test -f "$FILE"
+              if [ "$(grep -Fxc "//go:build go1.25" "$FILE")" -ne 1 ]; then
+                echo "Expected exactly one original Go 1.25 build tag; refusing to patch" >&2
+                exit 1
+              fi
+              chmod u+w "$FILE"
+              sed -i "s|^//go:build go1.25$|//go:build go1.25 \\&\\& !go1.26|" "$FILE"
+              grep -Fxn "//go:build go1.25 && !go1.26" "$FILE"
+            '
+
+      - name: Build Xray for Windows XP (386)
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
+            go-legacy-winxp:xp \
+            go build -trimpath -ldflags "-s -w -buildid=" -o xray.exe ./main
+
+      - name: Inspect PE headers
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          file "$SRC/xray.exe"
+          objdump -f "$SRC/xray.exe"
+          objdump -p "$SRC/xray.exe" | grep -E 'MajorOperatingSystemVersion|MinorOperatingSystemVersion|MajorSubsystemVersion|MinorSubsystemVersion' || true
+
+      - name: Prepare build output
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+          TOOLCHAIN_REF: ${{ steps.toolchain.outputs.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$SRC/xray.exe" dist/
+          cp "$SRC/go.mod" dist/
+          printf '%s\n' "$TOOLCHAIN_REF" > dist/go-legacy-winxp-commit.txt
+          (cd dist && sha256sum xray.exe > SHA256SUMS)
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xray_${{ steps.source.outputs.version }}_xp_x86_go-legacy-winxp
+          path: |
+            dist/xray.exe
+            dist/go.mod
+            dist/go-legacy-winxp-commit.txt
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
