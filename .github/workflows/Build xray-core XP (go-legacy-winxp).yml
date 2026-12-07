@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       xray_version:
-        description: 'Xray source version directory in this repository (for example 24.12.31; Go 1.21 or older required)'
+        description: 'Xray source version directory in this repository (for example 26.1.23)'
         required: true
         default: '24.12.31'
         type: string
@@ -47,12 +47,6 @@ jobs:
             echo "::error::Cannot read Go version directive from $SRC/go.mod"
             exit 1
           fi
-          GO_MAJOR_MINOR="$(printf '%s\n' "$GO_DIRECTIVE" | cut -d. -f1-2)"
-          if [[ "$GO_MAJOR_MINOR" != "1.20" && "$GO_MAJOR_MINOR" != "1.21" && "$GO_MAJOR_MINOR" != "1.19" && "$GO_MAJOR_MINOR" != "1.18" && "$GO_MAJOR_MINOR" != "1.17" && "$GO_MAJOR_MINOR" != "1.16" ]]; then
-            echo "::error::Xray requires Go $GO_DIRECTIVE; go-legacy-winxp is based on Go 1.21 and cannot build this source."
-            exit 1
-          fi
-
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "path=$SRC" >> "$GITHUB_OUTPUT"
           echo "go_version=$GO_DIRECTIVE" >> "$GITHUB_OUTPUT"
@@ -98,8 +92,23 @@ jobs:
             go-legacy-winxp
 
       - name: Verify custom Go version and TLS certificates
+        env:
+          REQUIRED_GO_VERSION: ${{ steps.source.outputs.go_version }}
         run: |
-          docker run --rm go-legacy-winxp:xp go version
+          set -euo pipefail
+          GO_VERSION_OUTPUT="$(docker run --rm go-legacy-winxp:xp go version)"
+          echo "$GO_VERSION_OUTPUT"
+          ACTUAL_GO_VERSION="$(printf '%s\\n' "$GO_VERSION_OUTPUT" | sed -n 's/.*go version go\\([0-9.]*\\).*/\\1/p')"
+          if [[ -z "$ACTUAL_GO_VERSION" ]]; then
+            echo "::error::Unable to determine go-legacy-winxp Go version"
+            exit 1
+          fi
+          echo "Xray requires Go $REQUIRED_GO_VERSION; toolchain provides Go $ACTUAL_GO_VERSION"
+          OLDEST="$(printf '%s\\n' "$REQUIRED_GO_VERSION" "$ACTUAL_GO_VERSION" | sort -V | head -n 1)"
+          if [[ "$OLDEST" != "$REQUIRED_GO_VERSION" ]]; then
+            echo "::error::go-legacy-winxp Go $ACTUAL_GO_VERSION is older than required Go $REQUIRED_GO_VERSION"
+            exit 1
+          fi
           docker run --rm go-legacy-winxp:xp go env GOROOT GOOS GOARCH
           docker run --rm go-legacy-winxp:xp test -s /etc/ssl/certs/ca-certificates.crt
 
