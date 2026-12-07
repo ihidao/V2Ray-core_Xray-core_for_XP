@@ -168,70 +168,20 @@ jobs:
             --env GOARCH=386 \
             --env CGO_ENABLED=0 \
             go-legacy-winxp:xp sh -euc '
-              go list -deps -json ./main > /tmp/v2ray-deps.json
-              python3 - <<'PY'
-              import json
-              from collections import deque
-              from pathlib import Path
-
-              data = Path("/tmp/v2ray-deps.json").read_text()
-              decoder = json.JSONDecoder()
-              packages = []
-              offset = 0
-              while offset < len(data):
-                  while offset < len(data) and data[offset].isspace():
-                      offset += 1
-                  if offset >= len(data):
-                      break
-                  package, offset = decoder.raw_decode(data, offset)
-                  packages.append(package)
-
-              by_path = {
-                  package.get("ImportPath"): package
-                  for package in packages
-                  if package.get("ImportPath")
-              }
-              target = "github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"
-              if target not in by_path:
-                  print("Verified: no WireGuard package will be compiled for Windows/386")
-                  raise SystemExit(0)
-
-              root = next(
-                  (
-                      package.get("ImportPath")
-                      for package in packages
-                      if package.get("Name") == "main"
-                      and package.get("Dir", "").endswith("/main")
-                  ),
-                  None,
-              )
-              print("WireGuard package is present:", target)
-              direct_importers = sorted(
-                  package.get("ImportPath", "<unknown>")
-                  for package in packages
-                  if target in package.get("Imports", [])
-              )
-              print("Direct importers:")
-              for importer in direct_importers:
-                  print("  " + importer)
-
-              if root:
-                  queue = deque([(root, [root])])
-                  visited = {root}
-                  while queue:
-                      current, chain = queue.popleft()
-                      if current == target:
-                          print("Import chain:")
-                          for item in chain:
-                              print("  -> " + item)
-                          break
-                      for imported in by_path.get(current, {}).get("Imports", []):
-                          if imported in by_path and imported not in visited:
-                              visited.add(imported)
-                              queue.append((imported, chain + [imported]))
-
-              raise SystemExit(1)
-              PY
+              WIREGUARD_DEPS="$(go list -deps ./main | grep -i "wireguard" || true)"
+              if [ -n "$WIREGUARD_DEPS" ]; then
+                echo "WireGuard packages are still present in the Windows/386 V2Ray build dependency graph:" >&2
+                printf "%s\\n" "$WIREGUARD_DEPS" >&2
+                echo "Direct importers of the WireGuard transport header:" >&2
+                WIREGUARD_IMPORTERS="$(go list -deps -f "{{.ImportPath}}: {{join .Imports \\" \\"}}" ./main | grep -F "headers/wireguard" || true)"
+                if [ -n "$WIREGUARD_IMPORTERS" ]; then
+                  printf "%s\\n" "$WIREGUARD_IMPORTERS" >&2
+                else
+                  echo "No direct importer found in go list package metadata" >&2
+                fi
+                exit 1
+              fi
+              echo "Verified: no WireGuard package will be compiled for Windows/386"
             '
 
       - name: Build V2Ray for Windows XP (386)
