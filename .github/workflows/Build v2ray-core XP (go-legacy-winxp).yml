@@ -126,18 +126,18 @@ jobs:
           SRC: ${{ steps.source.outputs.path }}
         run: |
           set -euo pipefail
-          docker run --rm \\
-            --volume "$GITHUB_WORKSPACE:/workspace" \\
-            --workdir "/workspace/$SRC" \\
-            --env GOTOOLCHAIN=local \\
-            --env GOOS=windows \\
-            --env GOARCH=386 \\
-            --env CGO_ENABLED=0 \\
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
             go-legacy-winxp:xp sh -euc '
               WIREGUARD_DEPS="$(go list -deps ./main | grep -i "wireguard" || true)"
               if [ -n "$WIREGUARD_DEPS" ]; then
                 echo "WireGuard packages are still present in the Windows/386 V2Ray build dependency graph:" >&2
-                printf "%s\\n" "$WIREGUARD_DEPS" >&2
+                printf "%s\n" "$WIREGUARD_DEPS" >&2
                 exit 1
               fi
               echo "Verified: no WireGuard package will be compiled for Windows/386"
