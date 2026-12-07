@@ -127,7 +127,7 @@ jobs:
 
       - name: Patch WireGuard IPC security descriptor for Windows XP
         env:
-          SRC: \${{ steps.source.outputs.path }}
+          SRC: ${{ steps.source.outputs.path }}
         run: |
           set -euo pipefail
           docker run --rm \
