@@ -171,11 +171,11 @@ jobs:
               WIREGUARD_DEPS="$(go list -deps ./main | grep -i "wireguard" || true)"
               if [ -n "$WIREGUARD_DEPS" ]; then
                 echo "WireGuard packages are still present in the Windows/386 V2Ray build dependency graph:" >&2
-                printf "%s\\n" "$WIREGUARD_DEPS" >&2
+                printf "%s\n" "$WIREGUARD_DEPS" >&2
                 echo "Direct importers of the WireGuard transport header:" >&2
-                WIREGUARD_IMPORTERS="$(go list -deps -f "{{.ImportPath}}: {{join .Imports \\" \\"}}" ./main | grep -F "headers/wireguard" || true)"
+                WIREGUARD_IMPORTERS="$(go list -deps -f "{{.ImportPath}}: {{join .Imports \" \"}}" ./main | grep -F "headers/wireguard" || true)"
                 if [ -n "$WIREGUARD_IMPORTERS" ]; then
-                  printf "%s\\n" "$WIREGUARD_IMPORTERS" >&2
+                  printf "%s\n" "$WIREGUARD_IMPORTERS" >&2
                 else
                   echo "No direct importer found in go list package metadata" >&2
                 fi
