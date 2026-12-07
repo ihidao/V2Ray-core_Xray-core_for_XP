@@ -243,7 +243,7 @@ jobs:
           SRC: ${{ steps.source.outputs.path }}
         run: |
           set -euo pipefail
-          docker run --rm \\
+          docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir "/workspace/$SRC" \
             --env GOTOOLCHAIN=local \
