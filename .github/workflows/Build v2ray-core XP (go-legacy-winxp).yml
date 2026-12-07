@@ -162,7 +162,7 @@ jobs:
           if transport_file.exists():
               source = transport_file.read_text()
               wireguard_entry = re.compile(
-                  r'(?m)^[ \\t]*"wireguard":[ \\t]*func\\(\\)[ \\t]*interface\\(\\)[ \\t]*\\{[ \\t]*return[ \\t]+new\\(WireguardAuthenticator\\)[ \\t]*\\},[ \\t]*\\r?\\n'
+                  r'(?m)^[ \t]*"wireguard":[ \t]*func\(\)[ \t]*interface\(\)[ \t]*\{[ \t]*return[ \t]+new\(WireguardAuthenticator\)[ \t]*\},[ \t]*\r?\n'
               )
               source, entry_count = wireguard_entry.subn("", source)
               if entry_count != 1:
