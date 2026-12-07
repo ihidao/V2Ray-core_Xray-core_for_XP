@@ -1,0 +1,124 @@
+name: Build v2ray-core XP (go-legacy-winxp)
+run-name: v2ray-core_${{ inputs.v2ray_version }}_XP_go-legacy-winxp
+
+on:
+  workflow_dispatch:
+    inputs:
+      v2ray_version:
+        description: 'V2Ray source version directory in this repository (for example 5.28.0)'
+        required: true
+        default: '5.28.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build V2Ray for Windows XP x86
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Select repository V2Ray source
+        id: source
+        env:
+          REQUESTED_VERSION: ${{ inputs.v2ray_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${REQUESTED_VERSION}"
+          SRC="v2ray-core_${VERSION}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid V2Ray version: $VERSION"
+            exit 1
+          fi
+          if [[ ! -f "$SRC/go.mod" || ! -d "$SRC/main" ]]; then
+            echo "::error::Source directory not found: $SRC"
+            find . -maxdepth 1 -type d -name 'v2ray-core_*' -print
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "path=$SRC" >> "$GITHUB_OUTPUT"
+          echo "Selected source: $SRC"
+
+      - name: Checkout go-legacy-winxp toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: Quad4-Software/go-legacy-winxp
+          ref: master
+          path: go-legacy-winxp
+
+      - name: Build custom Go toolchain image
+        run: |
+          docker build \
+            --file go-legacy-winxp/docker/build/Dockerfile \
+            --tag go-legacy-winxp:xp \
+            go-legacy-winxp
+
+      - name: Verify custom Go version
+        run: |
+          docker run --rm go-legacy-winxp:xp go version
+          docker run --rm go-legacy-winxp:xp go env GOROOT GOOS GOARCH
+
+      - name: Download V2Ray modules
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            go-legacy-winxp:xp go mod download
+
+      - name: Build V2Ray for Windows XP (386)
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
+            go-legacy-winxp:xp \
+            go build -trimpath -ldflags "-s -w -buildid=" -o v2ray.exe ./main
+
+      - name: Inspect PE headers
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          file "$SRC/v2ray.exe"
+          objdump -f "$SRC/v2ray.exe"
+          objdump -p "$SRC/v2ray.exe" | grep -E 'MajorOperatingSystemVersion|MinorOperatingSystemVersion|MajorSubsystemVersion|MinorSubsystemVersion' || true
+
+      - name: Package output
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$SRC/v2ray.exe" dist/
+          cp "$SRC/go.mod" dist/
+          (cd dist && sha256sum v2ray.exe > SHA256SUMS)
+          cd dist
+          zip -9 "../v2ray_${VERSION}_xp_x86_go-legacy-winxp.zip" v2ray.exe go.mod SHA256SUMS
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2ray_${{ steps.source.outputs.version }}_xp_x86_go-legacy-winxp
+          path: |
+            dist/v2ray.exe
+            dist/go.mod
+            dist/SHA256SUMS
+            v2ray_${{ steps.source.outputs.version }}_xp_x86_go-legacy-winxp.zip
+          if-no-files-found: error
+          retention-days: 30
