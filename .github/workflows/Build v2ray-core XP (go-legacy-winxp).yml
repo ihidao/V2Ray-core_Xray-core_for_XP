@@ -113,7 +113,7 @@ jobs:
           mkdir -p dist
           cp "$SRC/v2ray.exe" dist/
           cp "$SRC/go.mod" dist/
-          printf '%s\\n' "$TOOLCHAIN_REF" > dist/go-legacy-winxp-commit.txt
+          printf '%s\n' "$TOOLCHAIN_REF" > dist/go-legacy-winxp-commit.txt
           (cd dist && sha256sum v2ray.exe > SHA256SUMS)
           cd dist
           zip -9 "../v2ray_${VERSION}_xp_x86_go-legacy-winxp.zip" v2ray.exe go.mod go-legacy-winxp-commit.txt SHA256SUMS
