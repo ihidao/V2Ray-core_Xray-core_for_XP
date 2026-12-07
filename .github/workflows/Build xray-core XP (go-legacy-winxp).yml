@@ -149,12 +149,12 @@ jobs:
           all_file = root / "main/distro/all/all.go"
           remove_exact_line(
               all_file,
-              '\t_ "github.com/xtls/xray-core/proxy/wireguard"\\n',
+              '\t_ "github.com/xtls/xray-core/proxy/wireguard"\n',
               1,
           )
           remove_exact_line(
               all_file,
-              '\t_ "github.com/xtls/xray-core/transport/internet/headers/wireguard"\\n',
+              '\t_ "github.com/xtls/xray-core/transport/internet/headers/wireguard"\n',
               1,
           )
 
@@ -192,6 +192,23 @@ jobs:
           PY
 
 
+      - name: Verify WireGuard is excluded from the build graph
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            go-legacy-winxp:xp sh -euc '
+              if go list -deps ./main | grep -q "^golang.zx2c4.com/wireguard"; then
+                echo "WireGuard is still present in the Xray build dependency graph" >&2
+                exit 1
+              fi
+              echo "Verified: no golang.zx2c4.com/wireguard package will be compiled"
+            '
       - name: Patch gVisor Go 1.27 build tags
         env:
           SRC: ${{ steps.source.outputs.path }}
