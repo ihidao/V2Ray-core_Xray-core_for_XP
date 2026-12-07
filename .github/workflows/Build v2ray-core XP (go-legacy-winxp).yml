@@ -244,12 +244,12 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm \\
-            --volume "$GITHUB_WORKSPACE:/workspace" \\
-            --workdir "/workspace/$SRC" \\
-            --env GOTOOLCHAIN=local \\
-            --env GOOS=windows \\
-            --env GOARCH=386 \\
-            --env CGO_ENABLED=0 \\
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
             go-legacy-winxp:xp sh -euc '
               go build -trimpath -o v2ray-wireguard-check.exe ./main
               if go tool nm v2ray-wireguard-check.exe | grep -F "golang.zx2c4.com/wireguard/ipc.init"; then
