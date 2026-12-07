@@ -192,7 +192,7 @@ jobs:
           PY
 
 
-      - name: Verify WireGuard is excluded from the build graph
+      - name: Verify WireGuard is excluded from the Windows XP build graph
         env:
           SRC: ${{ steps.source.outputs.path }}
         run: |
@@ -202,12 +202,17 @@ jobs:
             --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
             --workdir "/workspace/$SRC" \
             --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
             go-legacy-winxp:xp sh -euc '
-              if go list -deps ./main | grep -q "^golang.zx2c4.com/wireguard"; then
-                echo "WireGuard is still present in the Xray build dependency graph" >&2
+              WIREGUARD_DEPS="$(go list -deps ./main | grep "^golang.zx2c4.com/wireguard" || true)"
+              if [ -n "$WIREGUARD_DEPS" ]; then
+                echo "WireGuard is still present in the Windows/386 Xray build dependency graph:" >&2
+                printf "%s\\n" "$WIREGUARD_DEPS" >&2
                 exit 1
               fi
-              echo "Verified: no golang.zx2c4.com/wireguard package will be compiled"
+              echo "Verified: no golang.zx2c4.com/wireguard package will be compiled for Windows/386"
             '
       - name: Patch gVisor Go 1.27 build tags
         env:
