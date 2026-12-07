@@ -116,11 +116,42 @@ jobs:
         env:
           SRC: ${{ steps.source.outputs.path }}
         run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/.gomodcache"
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
             --workdir "/workspace/$SRC" \
             --env GOTOOLCHAIN=local \
             go-legacy-winxp:xp go mod download
+
+      - name: Patch gVisor Go 1.27 build tags
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path(
+              ".gomodcache/gvisor.dev/gvisor@v0.0.0-20260109181451-4be7c433dae2/"
+              "pkg/sync/runtime_constants_go125.go"
+          )
+          if not path.is_file():
+              raise SystemExit(f"Expected gVisor source file not found: {path}")
+
+          source = path.read_text()
+          old = "//go:build go1.25"
+          new = "//go:build go1.25 && !go1.26"
+          if source.count(old) != 1:
+              raise SystemExit(
+                  f"Expected exactly one '{old}' build tag in {path}; "
+                  "refusing to apply an uncertain patch"
+              )
+
+          path.chmod(path.stat().st_mode | 0o200)
+          path.write_text(source.replace(old, new, 1))
+          print(f"Patched {path}: {old} -> {new}")
+          PY
+          grep -n -m 1 '^//go:build' .gomodcache/gvisor.dev/gvisor@v0.0.0-20260109181451-4be7c433dae2/pkg/sync/runtime_constants_go125.go
 
       - name: Build Xray for Windows XP (386)
         env:
@@ -129,6 +160,7 @@ jobs:
           set -euo pipefail
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$GITHUB_WORKSPACE/.gomodcache:/go/pkg/mod" \
             --workdir "/workspace/$SRC" \
             --env GOTOOLCHAIN=local \
             --env GOOS=windows \
