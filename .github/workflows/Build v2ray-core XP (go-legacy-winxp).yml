@@ -137,11 +137,11 @@ jobs:
           authenticator_file = source_dir / "infra/conf/v4/transport_authenticators.go"
           if authenticator_file.exists():
               source = authenticator_file.read_text()
-              wireguard_import = '\\t"github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"\\n'
+              wireguard_import = '\t"github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"\n'
               wireguard_type = """type WireguardAuthenticator struct{}
 
           func (WireguardAuthenticator) Build() (proto.Message, error) {
-          \\treturn new(wireguard.WireguardConfig), nil
+          \treturn new(wireguard.WireguardConfig), nil
           }
           """
               import_count = source.count(wireguard_import)
