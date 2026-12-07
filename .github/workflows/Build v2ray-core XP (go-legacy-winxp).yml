@@ -131,6 +131,35 @@ jobs:
                   "Could not find a WireGuard transport-header blank import in the selected V2Ray source"
               )
 
+          # The v4 JSON config converter also imports this header package
+          # directly to expose its WireguardAuthenticator. Remove that
+          # optional XP-disabled authenticator as well.
+          authenticator_file = source_dir / "infra/conf/v4/transport_authenticators.go"
+          if authenticator_file.exists():
+              source = authenticator_file.read_text()
+              source, import_count = re.subn(
+                  r'(?m)^[ \\t]*"[^"\\r\\n]*/transport/internet/headers/wireguard"[ \\t]*\\r?\\n',
+                  "",
+                  source,
+              )
+              source, type_count = re.subn(
+                  r'(?m)^type WireguardAuthenticator struct\\{\\}\\r?\\n\\r?\\n'
+                  r'func \\(WireguardAuthenticator\\) Build\\(\\) \\(proto\\.Message, error\\) \\{\\r?\\n'
+                  r'\\treturn new\\(wireguard\\.WireguardConfig\\), nil\\r?\\n\\}\\r?\\n',
+                  "",
+                  source,
+              )
+              if import_count != type_count:
+                  raise SystemExit(
+                      "Could not safely remove the WireGuard v4 authenticator "
+                      f"(import matches: {import_count}, type matches: {type_count})"
+                  )
+              if import_count:
+                  authenticator_file.write_text(source)
+                  print(f"Removed WireGuard v4 config authenticator from {authenticator_file}")
+              else:
+                  print(f"No WireGuard v4 config authenticator found in {authenticator_file}")
+
           # Newer V2Ray releases register the WireGuard outbound from a
           # separate Go file in package main/distro/all.
           wireguard_registration = source_dir / "main/distro/all/wireguard.go"
