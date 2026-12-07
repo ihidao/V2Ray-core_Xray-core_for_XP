@@ -1,14 +1,14 @@
 name: Build Xray-core for XP
 
-run-name: Xray-core_${{ inputs.xray_ref }}_XP
+run-name: Xray-core_${{ inputs.xray_version }}_XP
 
 on:
   workflow_dispatch:
     inputs:
-      xray_ref:
-        description: "Xray-core version(e.g. v1.8.7)"
+      xray_version:
+        description: "xray version (must exist as xray-core_<version> in this repository)"
         required: true
-        default: "v1.8.7"
+        default: "1.8.24"
         type: string
 
 permissions:
@@ -16,11 +16,10 @@ permissions:
 
 jobs:
   build:
-    name: Build Xray-core ${{ inputs.xray_ref }} XP x86
+    name: Build Xray-core ${{ inputs.xray_version }} XP x86
     runs-on: ubuntu-latest
 
     env:
-      XRAY_REPO: XTLS/Xray-core
       GO_BACKPORTS_REPO: BieHDC/go-backports
       GO_BACKPORTS_REF: release-branch.go1.21-nt51
       BOOTSTRAP_GO_VERSION: "1.21.13"
@@ -32,15 +31,34 @@ jobs:
 
     steps:
       # ==========================================
-      # 1. 获取 Xray 源码
+      # 1. 获取本仓库源码
       # ==========================================
-      - name: Checkout Xray
+      - name: Checkout this repository
         uses: actions/checkout@v4
         with:
-          repository: XTLS/Xray-core
-          ref: ${{ inputs.xray_ref }}
-          path: xray-src
           fetch-depth: 0
+
+      - name: Resolve local Xray source
+        id: source
+        shell: bash
+        env:
+          xray_version: ${{ inputs.xray_version }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${xray_version#v}"
+          SRC="xray-core_${VERSION}"
+
+          if [ ! -f "$SRC/go.mod" ] || [ ! -d "$SRC/main" ]; then
+            echo "::error::找不到本仓库中的 Xray 源码目录：$SRC"
+            echo "仓库现有源码目录："
+            find . -maxdepth 1 -type d -name 'xray-core_*' -print
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "path=$SRC" >> "$GITHUB_OUTPUT"
+          echo "Using repository source: $SRC"
 
       # ==========================================
       # 2. 安装 Bootstrap Go
@@ -57,8 +75,8 @@ jobs:
       - name: Checkout Go Backports
         uses: actions/checkout@v4
         with:
-          repository: BieHDC/go-backports
-          ref: release-branch.go1.21-nt51
+          repository: ${{ env.GO_BACKPORTS_REPO }}
+          ref: ${{ env.GO_BACKPORTS_REF }}
           path: go-backports
           fetch-depth: 1
 
@@ -71,11 +89,8 @@ jobs:
           set -eux
 
           BOOTSTRAP_GOROOT="$(go env GOROOT)"
-
           cd go-backports/src
-
           GOROOT_BOOTSTRAP="$BOOTSTRAP_GOROOT" ./make.bash
-
           cd "$GITHUB_WORKSPACE"
 
           echo "GOROOT=$GITHUB_WORKSPACE/go-backports" >> "$GITHUB_ENV"
@@ -88,7 +103,6 @@ jobs:
         shell: bash
         run: |
           set -eux
-
           go version
           go env GOROOT
           go env GOOS
@@ -98,50 +112,38 @@ jobs:
       # 6. 下载 Xray 依赖
       # ==========================================
       - name: Download Dependencies
+        working-directory: ${{ steps.source.outputs.path }}
         shell: bash
         run: |
           set -eux
-
-          cd xray-src
-
           go mod download
-
           go list -m golang.zx2c4.com/wireguard
 
-            # ==========================================
+      # ==========================================
       # 7. 禁用 WireGuard Windows IPC
       # ==========================================
       - name: Disable WireGuard Windows IPC
+        working-directory: ${{ steps.source.outputs.path }}
         shell: bash
         run: |
           set -eux
 
-          cd xray-src
-
-          # 获取 WireGuard 模块目录
           WG_DIR="$(go list -m -f '{{.Dir}}' golang.zx2c4.com/wireguard)"
-
-          # 复制到可写目录
           PATCH_DIR="$GITHUB_WORKSPACE/wireguard-xp"
 
           rm -rf "$PATCH_DIR"
           mkdir -p "$PATCH_DIR"
-
           cp -a "$WG_DIR/." "$PATCH_DIR/"
-
           chmod -R u+w "$PATCH_DIR"
 
           FILE="$PATCH_DIR/ipc/uapi_windows.go"
-
           echo "Patching: $FILE"
 
-          # 修改 WireGuard Windows IPC
           python3 - "$FILE" <<'PY'
           import sys
           import re
 
           path = sys.argv[1]
-
           with open(path, "r", encoding="utf-8") as f:
               src = f.read()
 
@@ -152,8 +154,8 @@ jobs:
               r'windows\.SecurityDescriptorFromString\([^\n]*\)\s*'
               r'if err != nil\s*\{\s*'
               r'panic\(err\)\s*'
-              r'\}\s*'
               r'\}'
+              r'\s*\}'
           )
 
           replacement = '''func init() {
@@ -162,23 +164,17 @@ jobs:
           }'''
 
           src, count = re.subn(pattern, replacement, src, count=1)
-
           if count != 1:
               print("ERROR: Original init() not found")
               sys.exit(1)
 
           signature = 'func UAPIListen(name string) (net.Listener, error) {'
-
           if signature not in src:
               print("ERROR: UAPIListen() not found")
               sys.exit(1)
 
           if '"errors"' not in src:
-              src = src.replace(
-                  'import (',
-                  'import (\n\t"errors"',
-                  1
-              )
+              src = src.replace('import (', 'import (\n\t"errors"', 1)
 
           src = src.replace(
               signature,
@@ -195,14 +191,11 @@ jobs:
           PY
 
           gofmt -w "$FILE"
-
-          # 使用本地修改后的 WireGuard 模块
           go mod edit -replace="golang.zx2c4.com/wireguard=$PATCH_DIR"
 
           echo "===== Verify patch ====="
           grep -n -A 5 'func init()' "$FILE"
           grep -n -A 5 'func UAPIListen' "$FILE"
-
           echo "===== Verify replace ====="
           go list -m golang.zx2c4.com/wireguard
 
@@ -210,19 +203,17 @@ jobs:
       # 8. 编译 Windows XP 32 位 Xray
       # ==========================================
       - name: Build Xray Windows XP x86
+        working-directory: ${{ steps.source.outputs.path }}
         shell: bash
         run: |
           set -eux
-
-          cd xray-src
-
-          mkdir -p ../dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
 
           go build \
             -trimpath \
             -buildvcs=false \
             -ldflags="-s -w -buildid=" \
-            -o ../dist/xray.exe \
+            -o "$GITHUB_WORKSPACE/dist/xray.exe" \
             -v ./main
 
       # ==========================================
@@ -232,11 +223,8 @@ jobs:
         shell: bash
         run: |
           set -eux
-
           ls -lh dist/xray.exe
-
           file dist/xray.exe
-
           echo "Build completed."
 
       # ==========================================
@@ -245,7 +233,7 @@ jobs:
       - name: Upload Xray XP
         uses: actions/upload-artifact@v4
         with:
-          name: Xray-core_${{ inputs.xray_ref }}_XP_x86
+          name: Xray-core_${{ steps.source.outputs.version }}_XP_x86
           path: dist/xray.exe
           if-no-files-found: error
           retention-days: 30

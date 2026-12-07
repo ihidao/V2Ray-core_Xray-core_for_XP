@@ -1,0 +1,149 @@
+name: Build v2ray-core XP (go-legacy-winxp)
+run-name: v2ray-core_${{ inputs.v2ray_version }}_XP_go-legacy-winxp
+
+on:
+  workflow_dispatch:
+    inputs:
+      v2ray_version:
+        description: 'V2Ray source version directory in this repository (for example 5.28.0)'
+        required: true
+        default: '5.28.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build V2Ray for Windows XP x86
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Select repository V2Ray source
+        id: source
+        env:
+          REQUESTED_VERSION: ${{ inputs.v2ray_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${REQUESTED_VERSION}"
+          SRC="v2ray-core_${VERSION}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid V2Ray version: $VERSION"
+            exit 1
+          fi
+          if [[ ! -f "$SRC/go.mod" || ! -d "$SRC/main" ]]; then
+            echo "::error::Source directory not found: $SRC"
+            find . -maxdepth 1 -type d -name 'v2ray-core_*' -print
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "path=$SRC" >> "$GITHUB_OUTPUT"
+          echo "Selected source: $SRC"
+
+      - name: Checkout go-legacy-winxp toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: Quad4-Software/go-legacy-winxp
+          ref: f3ffd0a21f06d02c29f05215518519664883ab56
+          path: go-legacy-winxp
+
+      - name: Record toolchain revision
+        id: toolchain
+        working-directory: go-legacy-winxp
+        run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Add CA certificates to the runtime image
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("go-legacy-winxp/docker/build/Dockerfile")
+          dockerfile = path.read_text()
+          marker = "FROM debian:bookworm-slim\n"
+          copy = (
+              marker
+              + "COPY --from=bootstrap /etc/ssl/certs/ca-certificates.crt "
+                "/etc/ssl/certs/ca-certificates.crt\n"
+          )
+          if marker not in dockerfile:
+              raise SystemExit("Cannot find final Debian runtime stage")
+          if "ca-certificates.crt" not in dockerfile:
+              dockerfile = dockerfile.replace(marker, copy, 1)
+          path.write_text(dockerfile)
+          PY
+
+      - name: Build custom Go toolchain image
+        run: |
+          docker build \
+            --file go-legacy-winxp/docker/build/Dockerfile \
+            --tag go-legacy-winxp:xp \
+            go-legacy-winxp
+
+      - name: Verify custom Go version and TLS certificates
+        run: |
+          docker run --rm go-legacy-winxp:xp go version
+          docker run --rm go-legacy-winxp:xp go env GOROOT GOOS GOARCH
+          docker run --rm go-legacy-winxp:xp test -s /etc/ssl/certs/ca-certificates.crt
+
+      - name: Download V2Ray modules
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            go-legacy-winxp:xp go mod download
+
+      - name: Build V2Ray for Windows XP (386)
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
+            go-legacy-winxp:xp \
+            go build -trimpath -ldflags "-s -w -buildid=" -o v2ray.exe ./main
+
+      - name: Inspect PE headers
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          file "$SRC/v2ray.exe"
+          objdump -f "$SRC/v2ray.exe"
+          objdump -p "$SRC/v2ray.exe" | grep -E 'MajorOperatingSystemVersion|MinorOperatingSystemVersion|MajorSubsystemVersion|MinorSubsystemVersion' || true
+
+      - name: Prepare build output
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+          TOOLCHAIN_REF: ${{ steps.toolchain.outputs.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$SRC/v2ray.exe" dist/
+          cp "$SRC/go.mod" dist/
+          printf '%s\n' "$TOOLCHAIN_REF" > dist/go-legacy-winxp-commit.txt
+          (cd dist && sha256sum v2ray.exe > SHA256SUMS)
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2ray_${{ steps.source.outputs.version }}_xp_x86_go-legacy-winxp
+          path: |
+            dist/v2ray.exe
+            dist/go.mod
+            dist/go-legacy-winxp-commit.txt
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

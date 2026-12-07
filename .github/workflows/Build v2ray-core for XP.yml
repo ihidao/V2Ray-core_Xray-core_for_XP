@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       v2ray_version:
-        description: 'V2Ray version (e.g. 5.18.0)'
+        description: 'V2Ray version (must exist as v2ray-core_<version> in this repository)'
         required: false
         default: '5.18.0'
         type: string
@@ -15,12 +15,8 @@ on:
     tags:
       - 'v*'
 
-# ==========================================================
-# 全局版本变量：通常只需要修改这里
-# ==========================================================
 env:
   V2RAY_VERSION: '5.18.0'
-  V2RAY_SOURCE_REPO: 'v2fly/v2ray-core'
   GO_VERSION: '1.21.13'
   GO_BACKPORTS_REPO: 'BieHDC/go-backports'
   GO_BACKPORTS_REF: 'release-branch.go1.21-nt51'
@@ -34,49 +30,38 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # ------------------------------------------------------
-      # 1. Checkout 主仓库
-      # ------------------------------------------------------
       - name: Checkout this repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # ------------------------------------------------------
-      # 2. 确定实际编译版本
-      # ------------------------------------------------------
-      - name: Determine version
-        id: version
+      - name: Determine version and source path
+        id: source
         shell: bash
         run: |
           VERSION="${{ inputs.v2ray_version }}"
 
-          # Tag 触发时，优先使用 Tag 中的版本号
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
           fi
 
-          # 手动触发未填写时使用默认版本
           if [[ -z "$VERSION" ]]; then
             VERSION="${V2RAY_VERSION}"
           fi
 
+          SRC="v2ray-core_${VERSION}"
+
+          if [ ! -f "$SRC/go.mod" ] || [ ! -d "$SRC/main" ]; then
+            echo "::error::找不到本仓库中的 V2Ray 源码目录：$SRC"
+            echo "仓库现有源码目录："
+            find . -maxdepth 1 -type d -name 'v2ray-core_*' -print
+            exit 1
+          fi
+
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "V2Ray version: $VERSION"
+          echo "path=$SRC" >> "$GITHUB_OUTPUT"
+          echo "Using repository source: $SRC"
 
-      # ------------------------------------------------------
-      # 3. Checkout V2Fly 官方源码
-      # ------------------------------------------------------
-      - name: Checkout V2Fly official source
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.V2RAY_SOURCE_REPO }}
-          ref: v${{ steps.version.outputs.version }}
-          path: v2ray-source
-
-      # ------------------------------------------------------
-      # 4. Checkout XP Go 源码
-      # ------------------------------------------------------
       - name: Checkout go-backports
         uses: actions/checkout@v4
         with:
@@ -84,18 +69,12 @@ jobs:
           ref: ${{ env.GO_BACKPORTS_REF }}
           path: go-backports
 
-      # ------------------------------------------------------
-      # 5. 安装 Bootstrap Go
-      # ------------------------------------------------------
       - name: Setup bootstrap Go
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
 
-      # ------------------------------------------------------
-      # 6. 编译 XP 兼容 Go 工具链
-      # ------------------------------------------------------
       - name: Build XP-compatible Go toolchain
         working-directory: go-backports/src
         shell: bash
@@ -103,35 +82,25 @@ jobs:
           export CGO_ENABLED=0
           ./make.bash
 
-      # ------------------------------------------------------
-      # 7. 切换到 XP Go
-      # ------------------------------------------------------
       - name: Add XP Go to PATH
         shell: bash
         run: |
           echo "$GITHUB_WORKSPACE/go-backports/bin" >> "$GITHUB_PATH"
           "$GITHUB_WORKSPACE/go-backports/bin/go" version
 
-      # ------------------------------------------------------
-      # 8. 下载 Go 模块
-      # ------------------------------------------------------
       - name: Download modules
-        working-directory: v2ray-source
-        run: |
-          go mod download
+        working-directory: ${{ steps.source.outputs.path }}
+        run: go mod download
 
-      # ------------------------------------------------------
-      # 9. 编译 Windows XP 32 位版本
-      # ------------------------------------------------------
       - name: Build for Windows XP (386)
-        working-directory: v2ray-source
+        working-directory: ${{ steps.source.outputs.path }}
         env:
           CGO_ENABLED: 0
           GOOS: windows
           GOARCH: 386
         shell: bash
         run: |
-          echo "Building V2Ray ${{ steps.version.outputs.version }} from ${{ env.V2RAY_SOURCE_REPO }}"
+          echo "Building repository V2Ray source ${{ steps.source.outputs.version }}"
 
           go build \
             -o v2ray.exe \
@@ -139,7 +108,6 @@ jobs:
             -ldflags "-s -w -buildid=" \
             ./main
 
-          # v2ctl is optional in V2Fly v5; keep it when the source provides it.
           if [ -d "./infra/control/main" ]; then
             go build \
               -o v2ctl.exe \
@@ -148,50 +116,40 @@ jobs:
               -tags confonly \
               ./infra/control/main
           else
-            echo "V2Fly source has no infra/control/main; skip v2ctl.exe"
+            echo "No infra/control/main directory; skip v2ctl.exe"
           fi
 
-      # ------------------------------------------------------
-      # 10. 整理编译结果
-      # ------------------------------------------------------
       - name: Prepare output
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.source.outputs.version }}
+          SRC: ${{ steps.source.outputs.path }}
         run: |
           mkdir -p dist
+          cp "$SRC/v2ray.exe" dist/
 
-          cp v2ray-source/v2ray.exe dist/
-
-          if [ -f "v2ray-source/v2ctl.exe" ]; then
-            cp v2ray-source/v2ctl.exe dist/
+          if [ -f "$SRC/v2ctl.exe" ]; then
+            cp "$SRC/v2ctl.exe" dist/
           fi
 
           cd dist
-
           zip -r "../v2ray_${VERSION}_xp_x86.zip" .
 
-      # ------------------------------------------------------
-      # 11. 上传 Actions Artifact
-      # ------------------------------------------------------
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: v2ray_${{ steps.version.outputs.version }}_xp_x86
+          name: v2ray_${{ steps.source.outputs.version }}_xp_x86
           path: |
             dist/v2ray.exe
             dist/v2ctl.exe
           if-no-files-found: warn
           retention-days: 30
 
-      # ------------------------------------------------------
-      # 12. 创建 GitHub Release
-      # ------------------------------------------------------
       - name: Create Release (when tagged)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: v2ray_${{ steps.version.outputs.version }}_xp_x86.zip
+          files: v2ray_${{ steps.source.outputs.version }}_xp_x86.zip
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
