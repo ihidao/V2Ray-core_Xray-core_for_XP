@@ -145,7 +145,7 @@ jobs:
           remaining = [
               str(go_file)
               for go_file in source_dir.rglob("*.go")
-              if "transport/internet/headers/wireguard" in go_file.read_text()
+              if import_pattern.search(go_file.read_text())
           ]
           if remaining:
               raise SystemExit(
