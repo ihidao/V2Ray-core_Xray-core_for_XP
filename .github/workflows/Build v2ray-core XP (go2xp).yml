@@ -1,0 +1,163 @@
+name: Build v2ray-core XP (go2xp)
+run-name: v2ray-core_${{ inputs.v2ray_version }}_XP_go2xp
+
+on:
+  workflow_dispatch:
+    inputs:
+      v2ray_version:
+        description: 'V2Ray source version directory in this repository (for example 5.28.0)'
+        required: true
+        default: '5.28.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and patch V2Ray for Windows XP x86
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Select repository V2Ray source
+        id: source
+        env:
+          REQUESTED_VERSION: ${{ inputs.v2ray_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${REQUESTED_VERSION}"
+          SRC="v2ray-core_${VERSION}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid V2Ray version: $VERSION"
+            exit 1
+          fi
+          if [[ ! -f "$SRC/go.mod" || ! -d "$SRC/main" || ! -f "$SRC/main/main.go" ]]; then
+            echo "::error::Source directory or main/main.go not found: $SRC"
+            find . -maxdepth 1 -type d -name 'v2ray-core_*' -print
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "path=$SRC" >> "$GITHUB_OUTPUT"
+          echo "Selected source: $SRC"
+
+      - name: Checkout go2xp
+        id: go2xp
+        uses: actions/checkout@v4
+        with:
+          repository: unxed/go2xp
+          ref: main
+          path: go2xp
+
+      - name: Record go2xp revision
+        id: go2xp_revision
+        working-directory: go2xp
+        run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up stock Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Verify Go toolchain
+        run: |
+          go version
+          test "$(go env GOOS)" = linux
+          test "$(go env GOARCH)" = amd64
+
+      - name: Link go2xp shim into V2Ray main package
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$SRC/main/main.go" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          source = path.read_text(encoding="utf-8")
+          package_import = '_ "github.com/unxed/go2xp/shim"'
+          if package_import not in source:
+              marker = "import (\n"
+              if marker not in source:
+                  raise SystemExit("Cannot find the import block in main/main.go")
+              source = source.replace(marker, marker + "\t" + package_import + "\n", 1)
+              path.write_text(source, encoding="utf-8")
+          PY
+          grep -n 'github.com/unxed/go2xp/shim' "$SRC/main/main.go"
+
+      - name: Add local go2xp module replacement
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        working-directory: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          go mod edit \
+            -require=github.com/unxed/go2xp@v0.0.0 \
+            -replace=github.com/unxed/go2xp=../go2xp
+          GOTOOLCHAIN=local go mod download
+          go list -deps ./main >/dev/null
+
+      - name: Build unpatched V2Ray (windows/386)
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+          GOOS: windows
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        working-directory: ${{ steps.source.outputs.path }}
+        run: |
+          go build -trimpath -ldflags "-w -buildid=" -o v2ray.exe ./main
+
+      - name: Patch, verify and audit for Windows XP
+        id: patch
+        uses: unxed/go2xp/action@main
+        with:
+          input: ${{ steps.source.outputs.path }}/v2ray.exe
+          output: ${{ steps.source.outputs.path }}/v2ray-xp.exe
+          profile: xp
+          go2xp-ref: ${{ steps.go2xp_revision.outputs.ref }}
+
+      - name: Inspect patched PE
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          file "$SRC/v2ray-xp.exe"
+          objdump -f "$SRC/v2ray-xp.exe"
+          objdump -p "$SRC/v2ray-xp.exe" | grep -E 'MajorOperatingSystemVersion|MinorOperatingSystemVersion|MajorSubsystemVersion|MinorSubsystemVersion' || true
+
+      - name: Package output
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          SRC: ${{ steps.source.outputs.path }}
+          GO2XP_REF: ${{ steps.go2xp_revision.outputs.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "$SRC/v2ray.exe" dist/v2ray-unpatched.exe
+          cp "$SRC/v2ray-xp.exe" dist/v2ray.exe
+          printf '%s\n' "$GO2XP_REF" > dist/go2xp-commit.txt
+          (cd dist && sha256sum v2ray-unpatched.exe v2ray.exe > SHA256SUMS)
+          cd dist
+          zip -9 "../v2ray_${VERSION}_xp_x86_go2xp.zip" \
+            v2ray-unpatched.exe v2ray.exe go2xp-commit.txt SHA256SUMS
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2ray_${{ steps.source.outputs.version }}_xp_x86_go2xp
+          path: |
+            dist/v2ray-unpatched.exe
+            dist/v2ray.exe
+            dist/go2xp-commit.txt
+            dist/SHA256SUMS
+            v2ray_${{ steps.source.outputs.version }}_xp_x86_go2xp.zip
+          if-no-files-found: error
+          retention-days: 30
