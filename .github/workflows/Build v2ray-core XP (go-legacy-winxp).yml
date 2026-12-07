@@ -100,6 +100,167 @@ jobs:
             --env GOTOOLCHAIN=local \
             go-legacy-winxp:xp go mod download
 
+      - name: Disable WireGuard for Windows XP build
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          source_dir = Path(os.environ["SRC"])
+
+          # Remove every blank-import registration of the WireGuard transport
+          # header from the selected V2Ray source tree. Match the import path,
+          # not its indentation or line-ending style.
+          import_pattern = re.compile(
+              r'(?m)^[ \t]*_[ \t]+"[^"\r\n]*/transport/internet/headers/wireguard"[ \t]*\r?\n'
+          )
+          removed_imports = []
+          for go_file in source_dir.rglob("*.go"):
+              source = go_file.read_text()
+              updated, count = import_pattern.subn("", source)
+              if count:
+                  go_file.write_text(updated)
+                  removed_imports.append((str(go_file), count))
+
+          if not removed_imports:
+              raise SystemExit(
+                  "Could not find a WireGuard transport-header blank import in the selected V2Ray source"
+              )
+
+          # The v4 JSON config converter also imports this header package
+          # directly to expose its WireguardAuthenticator. Remove that
+          # optional XP-disabled authenticator as well.
+          authenticator_file = source_dir / "infra/conf/v4/transport_authenticators.go"
+          if authenticator_file.exists():
+              source = authenticator_file.read_text()
+              wireguard_import = '\t"github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"\n'
+              wireguard_type = """type WireguardAuthenticator struct{}
+
+          func (WireguardAuthenticator) Build() (proto.Message, error) {
+          \treturn new(wireguard.WireguardConfig), nil
+          }
+          """
+              import_count = source.count(wireguard_import)
+              type_count = source.count(wireguard_type)
+              if import_count != 1 or type_count != 1:
+                  raise SystemExit(
+                      "Could not safely remove the WireGuard v4 authenticator "
+                      f"(import matches: {import_count}, type matches: {type_count})"
+                  )
+              source = source.replace(wireguard_import, "", 1)
+              source = source.replace(wireguard_type, "", 1)
+              authenticator_file.write_text(source)
+              print(f"Removed WireGuard v4 config authenticator from {authenticator_file}")
+
+          # The v4 transport config loader still references the optional
+          # authenticator in its KCP header registry. Remove that entry too.
+          transport_file = source_dir / "infra/conf/v4/transport_internet.go"
+          if transport_file.exists():
+              source = transport_file.read_text()
+              wireguard_entry = re.compile(
+                  r'(?m)^[ \t]*"wireguard":[ \t]*func\(\)[ \t]*interface\{\}[ \t]*\{[ \t]*return[ \t]+new\(WireguardAuthenticator\)[ \t]*\},[ \t]*\r?\n'
+              )
+              source, entry_count = wireguard_entry.subn("", source)
+              if entry_count != 1:
+                  raise SystemExit(
+                      "Could not safely remove the WireGuard KCP header loader entry "
+                      f"(matches: {entry_count})"
+                  )
+              transport_file.write_text(source)
+              print(f"Removed WireGuard KCP header loader entry from {transport_file}")
+
+          # Ensure the removed authenticator is no longer referenced anywhere.
+          remaining_authenticator_refs = [
+              str(go_file)
+              for go_file in source_dir.rglob("*.go")
+              if "WireguardAuthenticator" in go_file.read_text()
+          ]
+          if remaining_authenticator_refs:
+              raise SystemExit(
+                  "WireguardAuthenticator references remain in: "
+                  + ", ".join(remaining_authenticator_refs)
+              )
+
+          # Newer V2Ray releases register the WireGuard outbound from a
+          # separate Go file in package main/distro/all.
+          wireguard_registration = source_dir / "main/distro/all/wireguard.go"
+          if wireguard_registration.exists():
+              wireguard_registration.unlink()
+              print(f"Removed WireGuard outbound registration: {wireguard_registration}")
+
+          for filename, count in removed_imports:
+              print(f"Removed {count} WireGuard header import(s) from {filename}")
+
+          # Fail immediately if any Go source still imports the header package.
+          remaining = [
+              str(go_file)
+              for go_file in source_dir.rglob("*.go")
+              if import_pattern.search(go_file.read_text())
+          ]
+          if remaining:
+              raise SystemExit(
+                  "WireGuard header references remain in: " + ", ".join(remaining)
+              )
+
+          print("Disabled WireGuard header and outbound registrations for this XP build")
+          PY
+
+      - name: Verify WireGuard is excluded from the Windows XP build graph
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
+            go-legacy-winxp:xp sh -euc '
+              WIREGUARD_DEPS="$(go list -deps ./main | grep -i "wireguard" || true)"
+              if [ -n "$WIREGUARD_DEPS" ]; then
+                echo "WireGuard packages are still present in the Windows/386 V2Ray build dependency graph:" >&2
+                printf "%s\n" "$WIREGUARD_DEPS" >&2
+                echo "Direct importers of the WireGuard transport header:" >&2
+                WIREGUARD_IMPORTERS="$(go list -deps -f "{{.ImportPath}}: {{join .Imports \" \"}}" ./main | grep -F "headers/wireguard" || true)"
+                if [ -n "$WIREGUARD_IMPORTERS" ]; then
+                  printf "%s\n" "$WIREGUARD_IMPORTERS" >&2
+                else
+                  echo "No direct importer found in go list package metadata" >&2
+                fi
+                exit 1
+              fi
+              echo "Verified: no WireGuard package will be compiled for Windows/386"
+            '
+
+      - name: Verify linked executable excludes WireGuard IPC
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir "/workspace/$SRC" \
+            --env GOTOOLCHAIN=local \
+            --env GOOS=windows \
+            --env GOARCH=386 \
+            --env CGO_ENABLED=0 \
+            go-legacy-winxp:xp sh -euc '
+              go build -trimpath -o v2ray-wireguard-check.exe ./main
+              go tool nm v2ray-wireguard-check.exe > v2ray-wireguard-check.nm
+              if grep -F "golang.zx2c4.com/wireguard/ipc.init" v2ray-wireguard-check.nm; then
+                echo "ERROR: WireGuard IPC init is linked into the Windows/386 executable" >&2
+                exit 1
+              fi
+              echo "Verified: WireGuard IPC init is absent from the linked Windows/386 executable"
+              rm -f v2ray-wireguard-check.exe v2ray-wireguard-check.nm
+            '
+
       - name: Build V2Ray for Windows XP (386)
         env:
           SRC: ${{ steps.source.outputs.path }}
