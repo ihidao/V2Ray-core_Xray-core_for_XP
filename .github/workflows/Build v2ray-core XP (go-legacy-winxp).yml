@@ -124,9 +124,8 @@ jobs:
           objdump -f "$SRC/v2ray.exe"
           objdump -p "$SRC/v2ray.exe" | grep -E 'MajorOperatingSystemVersion|MinorOperatingSystemVersion|MajorSubsystemVersion|MinorSubsystemVersion' || true
 
-      - name: Package output
+      - name: Prepare build output
         env:
-          VERSION: ${{ steps.source.outputs.version }}
           SRC: ${{ steps.source.outputs.path }}
           TOOLCHAIN_REF: ${{ steps.toolchain.outputs.ref }}
         run: |
@@ -136,8 +135,6 @@ jobs:
           cp "$SRC/go.mod" dist/
           printf '%s\n' "$TOOLCHAIN_REF" > dist/go-legacy-winxp-commit.txt
           (cd dist && sha256sum v2ray.exe > SHA256SUMS)
-          cd dist
-          zip -9 "../v2ray_${VERSION}_xp_x86_go-legacy-winxp.zip" v2ray.exe go.mod go-legacy-winxp-commit.txt SHA256SUMS
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -148,6 +145,5 @@ jobs:
             dist/go.mod
             dist/go-legacy-winxp-commit.txt
             dist/SHA256SUMS
-            v2ray_${{ steps.source.outputs.version }}_xp_x86_go-legacy-winxp.zip
           if-no-files-found: error
           retention-days: 30
