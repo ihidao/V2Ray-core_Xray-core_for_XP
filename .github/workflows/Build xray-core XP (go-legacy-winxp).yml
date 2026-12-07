@@ -248,14 +248,19 @@ jobs:
                 find "$MODULE_DIR/pkg/sync" -maxdepth 1 -type f -name "runtime_constants_go*.go" -print >&2
                 exit 1
               fi
-              if ! grep -Fqx "//go:build go1.25" "$FILE"; then
+              ORIGINAL_TAG="//go:build go1.25"
+              PATCHED_TAG="//go:build go1.25 && !go1.26"
+              if grep -Fqx "$PATCHED_TAG" "$FILE"; then
+                echo "gVisor Go 1.25 build tag is already patched; skipping"
+              elif grep -Fqx "$ORIGINAL_TAG" "$FILE"; then
+                chmod u+w "$FILE"
+                sed -i "s|^//go:build go1.25$|//go:build go1.25 \\&\\& !go1.26|" "$FILE"
+              else
                 echo "Unexpected gVisor Go 1.25 build tag; refusing to patch: $FILE" >&2
                 sed -n "1,35p" "$FILE" >&2
                 exit 1
               fi
-              chmod u+w "$FILE"
-              sed -i "s|^//go:build go1.25$|//go:build go1.25 \\&\\& !go1.26|" "$FILE"
-              grep -Fxn "//go:build go1.25 && !go1.26" "$FILE"
+              grep -Fxn "$PATCHED_TAG" "$FILE"
             '
 
       - name: Build Xray for Windows XP (386)
