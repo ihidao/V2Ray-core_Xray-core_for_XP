@@ -142,7 +142,7 @@ jobs:
           mkdir -p dist
           cp "$SRC/v2ray.exe" dist/v2ray-unpatched.exe
           cp "$SRC/v2ray-xp.exe" dist/v2ray.exe
-          printf '%s\\n' "$GO2XP_REF" > dist/go2xp-commit.txt
+          printf '%s\n' "$GO2XP_REF" > dist/go2xp-commit.txt
           (cd dist && sha256sum v2ray-unpatched.exe v2ray.exe > SHA256SUMS)
 
       - name: Upload build artifact
