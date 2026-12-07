@@ -107,18 +107,29 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import os
+          import re
           from pathlib import Path
 
           source_dir = Path(os.environ["SRC"])
-          all_go = source_dir / "main/distro/all/all.go"
-          source = all_go.read_text()
-          wireguard_import = '\t_ "github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"\n'
-          count = source.count(wireguard_import)
-          if count != 1:
+
+          # Remove every blank-import registration of the WireGuard transport
+          # header from the selected V2Ray source tree. Match the import path,
+          # not its indentation or line-ending style.
+          import_pattern = re.compile(
+              r'(?m)^[ \\t]*_[ \\t]+"[^"\\r\\n]*/transport/internet/headers/wireguard"[ \\t]*\\r?\\n'
+          )
+          removed_imports = []
+          for go_file in source_dir.rglob("*.go"):
+              source = go_file.read_text()
+              updated, count = import_pattern.subn("", source)
+              if count:
+                  go_file.write_text(updated)
+                  removed_imports.append((str(go_file), count))
+
+          if not removed_imports:
               raise SystemExit(
-                  f"Expected exactly one WireGuard header registration in {all_go}, found {count}"
+                  "Could not find a WireGuard transport-header blank import in the selected V2Ray source"
               )
-          all_go.write_text(source.replace(wireguard_import, "", 1))
 
           # Newer V2Ray releases register the WireGuard outbound from a
           # separate Go file in package main/distro/all.
@@ -126,6 +137,20 @@ jobs:
           if wireguard_registration.exists():
               wireguard_registration.unlink()
               print(f"Removed WireGuard outbound registration: {wireguard_registration}")
+
+          for filename, count in removed_imports:
+              print(f"Removed {count} WireGuard header import(s) from {filename}")
+
+          # Fail immediately if any Go source still imports the header package.
+          remaining = [
+              str(go_file)
+              for go_file in source_dir.rglob("*.go")
+              if "transport/internet/headers/wireguard" in go_file.read_text()
+          ]
+          if remaining:
+              raise SystemExit(
+                  "WireGuard header references remain in: " + ", ".join(remaining)
+              )
 
           print("Disabled WireGuard header and outbound registrations for this XP build")
           PY
