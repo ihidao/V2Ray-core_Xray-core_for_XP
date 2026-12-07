@@ -57,6 +57,26 @@ jobs:
         working-directory: go-legacy-winxp
         run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Add CA certificates to the runtime image
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("go-legacy-winxp/docker/build/Dockerfile")
+          dockerfile = path.read_text()
+          marker = "FROM debian:bookworm-slim\\n"
+          copy = (
+              marker
+              + "COPY --from=bootstrap /etc/ssl/certs/ca-certificates.crt "
+                "/etc/ssl/certs/ca-certificates.crt\\n"
+          )
+          if marker not in dockerfile:
+              raise SystemExit("Cannot find final Debian runtime stage")
+          if "ca-certificates.crt" not in dockerfile:
+              dockerfile = dockerfile.replace(marker, copy, 1)
+          path.write_text(dockerfile)
+          PY
+
       - name: Build custom Go toolchain image
         run: |
           docker build \
@@ -64,10 +84,11 @@ jobs:
             --tag go-legacy-winxp:xp \
             go-legacy-winxp
 
-      - name: Verify custom Go version
+      - name: Verify custom Go version and TLS certificates
         run: |
           docker run --rm go-legacy-winxp:xp go version
           docker run --rm go-legacy-winxp:xp go env GOROOT GOOS GOARCH
+          docker run --rm go-legacy-winxp:xp test -s /etc/ssl/certs/ca-certificates.crt
 
       - name: Download V2Ray modules
         env:
