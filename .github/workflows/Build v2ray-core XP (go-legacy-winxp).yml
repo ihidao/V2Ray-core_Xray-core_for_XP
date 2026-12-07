@@ -64,11 +64,11 @@ jobs:
           from pathlib import Path
           path = Path("go-legacy-winxp/docker/build/Dockerfile")
           dockerfile = path.read_text()
-          marker = "FROM debian:bookworm-slim\\n"
+          marker = "FROM debian:bookworm-slim\n"
           copy = (
               marker
               + "COPY --from=bootstrap /etc/ssl/certs/ca-certificates.crt "
-                "/etc/ssl/certs/ca-certificates.crt\\n"
+                "/etc/ssl/certs/ca-certificates.crt\n"
           )
           if marker not in dockerfile:
               raise SystemExit("Cannot find final Debian runtime stage")
