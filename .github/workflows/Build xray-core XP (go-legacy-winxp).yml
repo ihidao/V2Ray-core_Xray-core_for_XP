@@ -98,7 +98,7 @@ jobs:
           set -euo pipefail
           GO_VERSION_OUTPUT="$(docker run --rm go-legacy-winxp:xp go version)"
           echo "$GO_VERSION_OUTPUT"
-          ACTUAL_GO_VERSION="$(printf '%s\n' "$GO_VERSION_OUTPUT" | sed -n 's/.*go version go\([0-9.]*\).*/\\1/p')"
+          ACTUAL_GO_VERSION="$(printf '%s\n' "$GO_VERSION_OUTPUT" | sed -n 's/.*go version go\([0-9.]*\).*/\1/p')"
           if [[ -z "$ACTUAL_GO_VERSION" ]]; then
             echo "::error::Unable to determine go-legacy-winxp Go version"
             exit 1
