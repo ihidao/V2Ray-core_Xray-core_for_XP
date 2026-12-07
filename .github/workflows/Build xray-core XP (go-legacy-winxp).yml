@@ -236,10 +236,21 @@ jobs:
             --workdir "/workspace/$SRC" \
             go-legacy-winxp:xp \
             sh -euc '
-              FILE=/go/pkg/mod/gvisor.dev/gvisor@v0.0.0-20260109181451-4be7c433dae2/pkg/sync/runtime_constants_go125.go
-              test -f "$FILE"
-              if [ "$(grep -Fxc "//go:build go1.25" "$FILE")" -ne 1 ]; then
-                echo "Expected exactly one original Go 1.25 build tag; refusing to patch" >&2
+              MODULE_DIR="$(go list -m -f "{{.Dir}}" gvisor.dev/gvisor)"
+              if [ -z "$MODULE_DIR" ] || [ ! -d "$MODULE_DIR/pkg/sync" ]; then
+                echo "Unable to locate the downloaded gvisor.dev/gvisor module directory" >&2
+                go list -m -f "module={{.Path}} version={{.Version}} dir={{.Dir}}" gvisor.dev/gvisor >&2 || true
+                exit 1
+              fi
+              FILE="$MODULE_DIR/pkg/sync/runtime_constants_go125.go"
+              if [ ! -f "$FILE" ]; then
+                echo "Expected gVisor Go 1.25 runtime constants file not found: $FILE" >&2
+                find "$MODULE_DIR/pkg/sync" -maxdepth 1 -type f -name "runtime_constants_go*.go" -print >&2
+                exit 1
+              fi
+              if ! grep -Fqx "//go:build go1.25" "$FILE"; then
+                echo "Unexpected gVisor Go 1.25 build tag; refusing to patch: $FILE" >&2
+                sed -n "1,35p" "$FILE" >&2
                 exit 1
               fi
               chmod u+w "$FILE"
