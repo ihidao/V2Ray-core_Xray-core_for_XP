@@ -145,17 +145,28 @@ jobs:
                   )
               path.write_text(source.replace(line, "", expected))
 
-          # Stop registering the WireGuard proxy and WireGuard transport header.
+          def remove_optional_line(path, line):
+              source = path.read_text()
+              count = source.count(line)
+              if count > 1:
+                  raise SystemExit(
+                      f"{path}: found {count} copies of an optional WireGuard import; refusing to patch"
+                  )
+              if count == 1:
+                  path.write_text(source.replace(line, "", 1))
+
+          # Stop registering the WireGuard proxy. Some Xray releases no longer
+          # register a WireGuard transport header in this file, so that import
+          # is removed only when present.
           all_file = root / "main/distro/all/all.go"
           remove_exact_line(
               all_file,
               '\t_ "github.com/xtls/xray-core/proxy/wireguard"\n',
               1,
           )
-          remove_exact_line(
+          remove_optional_line(
               all_file,
               '\t_ "github.com/xtls/xray-core/transport/internet/headers/wireguard"\n',
-              1,
           )
 
           # Remove WireGuard protocol config loaders, which otherwise import proxy/wireguard.
