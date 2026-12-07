@@ -145,14 +145,28 @@ jobs:
 
           path = Path(os.environ["FILE"])
           source = path.read_text()
-          old = 'UAPISecurityDescriptor, err = windows.SecurityDescriptorFromString("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNRNX;;;HI)")'
-          new = 'UAPISecurityDescriptor, err = windows.SecurityDescriptorFromString("D:(A;;GA;;;SY)(A;;GA;;;BA)")'
+          old = '''func init() {
+          	var err error
+          	UAPISecurityDescriptor, err = windows.SecurityDescriptorFromString("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNRNX;;;HI)")
+          	if err != nil {
+          		panic(err)
+          	}
+          }'''
+          new = '''func init() {
+          	var err error
+          	UAPISecurityDescriptor, err = windows.SecurityDescriptorFromString("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNRNX;;;HI)")
+          	if err != nil {
+          		// Use the Windows default named-pipe ACL when SDDL parsing is unavailable.
+          		UAPISecurityDescriptor = nil
+          	}
+          }'''
           if source.count(old) != 1:
-              raise SystemExit("Expected exactly one original WireGuard IPC security descriptor; refusing to patch")
+              raise SystemExit("Expected exactly one original WireGuard IPC init block; refusing to patch")
           path.chmod(path.stat().st_mode | 0o200)
           path.write_text(source.replace(old, new, 1))
-          if new not in path.read_text() or "S:(ML;;NWNRNX;;;HI)" in path.read_text():
-              raise SystemExit("WireGuard IPC security descriptor patch verification failed")
+          patched = path.read_text()
+          if new not in patched or "panic(err)" in patched:
+              raise SystemExit("WireGuard IPC fallback patch verification failed")
           print("Patched WireGuard IPC security descriptor for Windows XP")
           PY
           SH
