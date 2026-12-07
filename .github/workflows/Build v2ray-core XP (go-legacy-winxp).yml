@@ -116,7 +116,7 @@ jobs:
           # header from the selected V2Ray source tree. Match the import path,
           # not its indentation or line-ending style.
           import_pattern = re.compile(
-              r'(?m)^[ \\t]*_[ \\t]+"[^"\\r\\n]*/transport/internet/headers/wireguard"[ \\t]*\\r?\\n'
+              r'(?m)^[ \t]*_[ \t]+"[^"\r\n]*/transport/internet/headers/wireguard"[ \t]*\r?\n'
           )
           removed_imports = []
           for go_file in source_dir.rglob("*.go"):
