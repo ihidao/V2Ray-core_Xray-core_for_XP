@@ -100,6 +100,48 @@ jobs:
             --env GOTOOLCHAIN=local \
             go-legacy-winxp:xp go mod download
 
+      - name: Disable WireGuard for Windows XP build
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("${SRC}") / "main/distro/all/all.go"
+          source = path.read_text()
+          wireguard_import = '\t_ "github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"\n'
+          count = source.count(wireguard_import)
+          if count != 1:
+              raise SystemExit(
+                  f"Expected exactly one WireGuard header registration in {path}, found {count}"
+              )
+          path.write_text(source.replace(wireguard_import, "", 1))
+          print("Disabled WireGuard transport-header registration for this XP build")
+          PY
+
+      - name: Verify WireGuard is excluded from the Windows XP build graph
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \\
+            --volume "$GITHUB_WORKSPACE:/workspace" \\
+            --workdir "/workspace/$SRC" \\
+            --env GOTOOLCHAIN=local \\
+            --env GOOS=windows \\
+            --env GOARCH=386 \\
+            --env CGO_ENABLED=0 \\
+            go-legacy-winxp:xp sh -euc '
+              WIREGUARD_DEPS="$(go list -deps ./main | grep -i "wireguard" || true)"
+              if [ -n "$WIREGUARD_DEPS" ]; then
+                echo "WireGuard packages are still present in the Windows/386 V2Ray build dependency graph:" >&2
+                printf "%s\\n" "$WIREGUARD_DEPS" >&2
+                exit 1
+              fi
+              echo "Verified: no WireGuard package will be compiled for Windows/386"
+            '
+
       - name: Build V2Ray for Windows XP (386)
         env:
           SRC: ${{ steps.source.outputs.path }}
