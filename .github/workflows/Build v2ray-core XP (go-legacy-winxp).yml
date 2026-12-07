@@ -252,12 +252,13 @@ jobs:
             --env CGO_ENABLED=0 \
             go-legacy-winxp:xp sh -euc '
               go build -trimpath -o v2ray-wireguard-check.exe ./main
-              if go tool nm v2ray-wireguard-check.exe | grep -F "golang.zx2c4.com/wireguard/ipc.init"; then
+              go tool nm v2ray-wireguard-check.exe > v2ray-wireguard-check.nm
+              if grep -F "golang.zx2c4.com/wireguard/ipc.init" v2ray-wireguard-check.nm; then
                 echo "ERROR: WireGuard IPC init is linked into the Windows/386 executable" >&2
                 exit 1
               fi
               echo "Verified: WireGuard IPC init is absent from the linked Windows/386 executable"
-              rm -f v2ray-wireguard-check.exe
+              rm -f v2ray-wireguard-check.exe v2ray-wireguard-check.nm
             '
 
       - name: Build V2Ray for Windows XP (386)
