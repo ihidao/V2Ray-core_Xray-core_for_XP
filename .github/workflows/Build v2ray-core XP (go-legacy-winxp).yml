@@ -137,28 +137,24 @@ jobs:
           authenticator_file = source_dir / "infra/conf/v4/transport_authenticators.go"
           if authenticator_file.exists():
               source = authenticator_file.read_text()
-              source, import_count = re.subn(
-                  r'(?m)^[ \\t]*"[^"\\r\\n]*/transport/internet/headers/wireguard"[ \\t]*\\r?\\n',
-                  "",
-                  source,
-              )
-              source, type_count = re.subn(
-                  r'(?m)^type WireguardAuthenticator struct\\{\\}\\r?\\n\\r?\\n'
-                  r'func \\(WireguardAuthenticator\\) Build\\(\\) \\(proto\\.Message, error\\) \\{\\r?\\n'
-                  r'\\treturn new\\(wireguard\\.WireguardConfig\\), nil\\r?\\n\\}\\r?\\n',
-                  "",
-                  source,
-              )
-              if import_count != type_count:
+              wireguard_import = '\\t"github.com/v2fly/v2ray-core/v5/transport/internet/headers/wireguard"\\n'
+              wireguard_type = """type WireguardAuthenticator struct{}
+
+          func (WireguardAuthenticator) Build() (proto.Message, error) {
+          \\treturn new(wireguard.WireguardConfig), nil
+          }
+          """
+              import_count = source.count(wireguard_import)
+              type_count = source.count(wireguard_type)
+              if import_count != 1 or type_count != 1:
                   raise SystemExit(
                       "Could not safely remove the WireGuard v4 authenticator "
                       f"(import matches: {import_count}, type matches: {type_count})"
                   )
-              if import_count:
-                  authenticator_file.write_text(source)
-                  print(f"Removed WireGuard v4 config authenticator from {authenticator_file}")
-              else:
-                  print(f"No WireGuard v4 config authenticator found in {authenticator_file}")
+              source = source.replace(wireguard_import, "", 1)
+              source = source.replace(wireguard_type, "", 1)
+              authenticator_file.write_text(source)
+              print(f"Removed WireGuard v4 config authenticator from {authenticator_file}")
 
           # Newer V2Ray releases register the WireGuard outbound from a
           # separate Go file in package main/distro/all.
