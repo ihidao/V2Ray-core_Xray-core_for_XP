@@ -238,6 +238,28 @@ jobs:
               echo "Verified: no WireGuard package will be compiled for Windows/386"
             '
 
+      - name: Verify linked executable excludes WireGuard IPC
+        env:
+          SRC: ${{ steps.source.outputs.path }}
+        run: |
+          set -euo pipefail
+          docker run --rm \\
+            --volume "$GITHUB_WORKSPACE:/workspace" \\
+            --workdir "/workspace/$SRC" \\
+            --env GOTOOLCHAIN=local \\
+            --env GOOS=windows \\
+            --env GOARCH=386 \\
+            --env CGO_ENABLED=0 \\
+            go-legacy-winxp:xp sh -euc '
+              go build -trimpath -o v2ray-wireguard-check.exe ./main
+              if go tool nm v2ray-wireguard-check.exe | grep -F "golang.zx2c4.com/wireguard/ipc.init"; then
+                echo "ERROR: WireGuard IPC init is linked into the Windows/386 executable" >&2
+                exit 1
+              fi
+              echo "Verified: WireGuard IPC init is absent from the linked Windows/386 executable"
+              rm -f v2ray-wireguard-check.exe
+            '
+
       - name: Build V2Ray for Windows XP (386)
         env:
           SRC: ${{ steps.source.outputs.path }}
