@@ -49,8 +49,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Quad4-Software/go-legacy-winxp
-          ref: master
+          ref: f3ffd0a21f06d02c29f05215518519664883ab56
           path: go-legacy-winxp
+
+      - name: Record toolchain revision
+        id: toolchain
+        working-directory: go-legacy-winxp
+        run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build custom Go toolchain image
         run: |
@@ -102,14 +107,16 @@ jobs:
         env:
           VERSION: ${{ steps.source.outputs.version }}
           SRC: ${{ steps.source.outputs.path }}
+          TOOLCHAIN_REF: ${{ steps.toolchain.outputs.ref }}
         run: |
           set -euo pipefail
           mkdir -p dist
           cp "$SRC/v2ray.exe" dist/
           cp "$SRC/go.mod" dist/
+          printf '%s\\n' "$TOOLCHAIN_REF" > dist/go-legacy-winxp-commit.txt
           (cd dist && sha256sum v2ray.exe > SHA256SUMS)
           cd dist
-          zip -9 "../v2ray_${VERSION}_xp_x86_go-legacy-winxp.zip" v2ray.exe go.mod SHA256SUMS
+          zip -9 "../v2ray_${VERSION}_xp_x86_go-legacy-winxp.zip" v2ray.exe go.mod go-legacy-winxp-commit.txt SHA256SUMS
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -118,6 +125,7 @@ jobs:
           path: |
             dist/v2ray.exe
             dist/go.mod
+            dist/go-legacy-winxp-commit.txt
             dist/SHA256SUMS
             v2ray_${{ steps.source.outputs.version }}_xp_x86_go-legacy-winxp.zip
           if-no-files-found: error
