@@ -98,13 +98,13 @@ jobs:
           set -euo pipefail
           GO_VERSION_OUTPUT="$(docker run --rm go-legacy-winxp:xp go version)"
           echo "$GO_VERSION_OUTPUT"
-          ACTUAL_GO_VERSION="$(printf '%s\\n' "$GO_VERSION_OUTPUT" | sed -n 's/.*go version go\\([0-9.]*\\).*/\\1/p')"
+          ACTUAL_GO_VERSION="$(printf '%s\n' "$GO_VERSION_OUTPUT" | sed -n 's/.*go version go\([0-9.]*\).*/\\1/p')"
           if [[ -z "$ACTUAL_GO_VERSION" ]]; then
             echo "::error::Unable to determine go-legacy-winxp Go version"
             exit 1
           fi
           echo "Xray requires Go $REQUIRED_GO_VERSION; toolchain provides Go $ACTUAL_GO_VERSION"
-          OLDEST="$(printf '%s\\n' "$REQUIRED_GO_VERSION" "$ACTUAL_GO_VERSION" | sort -V | head -n 1)"
+          OLDEST="$(printf '%s\n' "$REQUIRED_GO_VERSION" "$ACTUAL_GO_VERSION" | sort -V | head -n 1)"
           if [[ "$OLDEST" != "$REQUIRED_GO_VERSION" ]]; then
             echo "::error::go-legacy-winxp Go $ACTUAL_GO_VERSION is older than required Go $REQUIRED_GO_VERSION"
             exit 1
